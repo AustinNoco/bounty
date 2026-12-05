@@ -7,13 +7,13 @@ import {ModuleManager} from "./base/ModuleManager.sol";
 import {OwnerManager} from "./base/OwnerManager.sol";
 import {EIP7951} from "./common/EIP7951.sol";
 import {NativeCurrencyPaymentFallback} from "./common/NativeCurrencyPaymentFallback.sol";
+import {SecuredSignatureValidator} from "./common/SecuredSignatureValidator.sol";
 import {SecuredTokenTransfer} from "./common/SecuredTokenTransfer.sol";
 import {SignatureDecoder} from "./common/SignatureDecoder.sol";
 import {Singleton} from "./common/Singleton.sol";
 import {StorageAccessible} from "./common/StorageAccessible.sol";
 import {SafeMath} from "./external/SafeMath.sol";
 import {ISafe} from "./interfaces/ISafe.sol";
-import {ISignatureValidator, ISignatureValidatorConstants} from "./interfaces/ISignatureValidator.sol";
 import {Enum} from "./interfaces/Enum.sol";
 
 /**
@@ -44,7 +44,7 @@ contract Safe is
     OwnerManager,
     SignatureDecoder,
     SecuredTokenTransfer,
-    ISignatureValidatorConstants,
+    SecuredSignatureValidator,
     FallbackManager,
     StorageAccessible,
     EIP7951,
@@ -292,7 +292,7 @@ contract Safe is
         }
         /* solhint-enable no-inline-assembly */
 
-        if (ISignatureValidator(owner).isValidSignature(dataHash, contractSignature) != EIP1271_MAGIC_VALUE) revertWithError("GS024");
+        if (!validateContractSignature(owner, dataHash, contractSignature)) revertWithError("GS024");
     }
 
     /**
@@ -351,11 +351,14 @@ contract Safe is
                 currentOwner = address(uint160(uint256(r)));
                 // Hashes are automatically approved by the `executor` or when they have been pre-approved via a separate transaction.
                 if (executor != currentOwner && approvedHashes[currentOwner][dataHash] == 0) revertWithError("GS025");
+                // Optionally, `s` can be used to bind the approval to a specific `dataHash`. This prevents an executor approval
+                // from being valid for a different hash (for example, the same `execTransaction` call executed for a later nonce).
+                if (s != bytes32(0) && s != dataHash) revertWithError("GS025");
             } else if (v == 2) {
                 // if `v` is 2, then we have a `secp256r1` signature that we verify using the RIP-7212/EIP-7951
                 // precompile. In this case, just like for `v = 0` contract signatures, `r` is the address of the owner,
                 // and the signature `r`, `s`, and public key coordinates `qx`, `qy` are pointed to by the data pointer
-                // `s`. This is very similiar to the smart contract signature encoding, but **without** a length, since
+                // `s`. This is very similar to the smart contract signature encoding, but **without** a length, since
                 // that is always fixed to 128 bytes. Just like for `secp256k1` EOA signatures, we do not enforce that
                 // `s` is on the lower half of the curve (i.e. the signature is malleable).
                 currentOwner = address(uint160(uint256(r)));
